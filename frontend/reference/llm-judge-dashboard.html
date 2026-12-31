@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLM Judge – AI Answer Evaluation Platform</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+:root{--bg:#0a0e1f;--card:#131934;--line:#252d52;--text:#eef0fb;--muted:#9fa8cc;--gpt:#8b7cff;--claude:#d3a6ff;--gem:#4cb4ff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 Inter,system-ui,sans-serif;display:flex;min-height:100vh}
+aside{width:230px;flex:none;border-right:1px solid var(--line);padding:24px 16px}
+.brand{font-size:19px;font-weight:700;padding:0 12px 24px}
+nav{display:flex;flex-direction:column;gap:6px}
+nav a{color:var(--muted);text-decoration:none;padding:11px 14px;border-radius:10px}
+nav a:hover{background:var(--card);color:var(--text)}
+nav a.on{background:linear-gradient(90deg,#5b45d6,#3567d6);color:#fff}
+main{flex:1;min-width:0;padding:30px;max-width:1300px;margin:0 auto}
+h1{margin:0;font-size:26px}h2{margin:0 0 12px;font-size:16px}
+.muted{color:var(--muted)}
+.view{display:none}.view.on{display:grid;gap:18px}
+.grid{display:grid;gap:18px}.four{grid-template-columns:repeat(4,1fr)}.three{grid-template-columns:repeat(3,1fr)}.charts{grid-template-columns:2fr 1fr}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;min-width:0}
+.big{font-size:30px;font-weight:700;margin:4px 0}
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:8px}
+.bar{height:7px;background:#252d52;border-radius:4px;margin:8px 0}.bar i{display:block;height:100%;border-radius:4px}
+.chart{position:relative;height:270px}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;min-width:560px}
+th,td{text-align:left;padding:12px 8px;border-bottom:1px solid var(--line)}
+th{color:var(--muted);font-weight:600;font-size:12px}
+label{display:block;font-weight:600;margin-bottom:8px}
+textarea{width:100%;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:12px;font:inherit;resize:vertical}
+button{background:linear-gradient(90deg,#6a4fe0,#3a70e0);color:#fff;border:0;border-radius:10px;padding:13px 22px;font:600 14px Inter,sans-serif;cursor:pointer;justify-self:start}
+@media(max-width:1000px){.four{grid-template-columns:repeat(2,1fr)}.charts{grid-template-columns:1fr}}
+@media(max-width:700px){body{display:block}aside{border-right:0;border-bottom:1px solid var(--line);padding:14px}.brand{padding:0 4px 10px}nav{flex-direction:row;overflow-x:auto}nav a{white-space:nowrap;padding:8px 12px}main{padding:16px}.three{grid-template-columns:1fr}.four{gap:10px}}
+</style>
+</head>
+<body>
+<aside>
+  <div class="brand">⚖️ LLM Judge</div>
+  <nav>
+    <a href="#dashboard">Dashboard</a><a href="#evaluate">Evaluate</a><a href="#comparison">Comparison</a><a href="#history">History</a>
+  </nav>
+</aside>
+<main>
+  <section class="view" id="dashboard">
+    <header><h1>Dashboard</h1><div class="muted">AI Answer Evaluation Platform · sample data</div></header>
+    <div class="grid four" id="overview"></div>
+    <div><h2>Model performance</h2><div class="grid three" id="models"></div></div>
+    <div class="grid charts">
+      <div class="card"><h2>Score trend</h2><div class="muted">Last 8 evaluations, scores out of 10</div><div class="chart"><canvas id="trend" aria-label="Line chart of model scores" role="img"></canvas></div></div>
+      <div class="card"><h2>Win share</h2><div class="muted">All 48 evaluations</div><div class="chart"><canvas id="share" aria-label="Donut chart of wins" role="img"></canvas></div></div>
+    </div>
+    <div class="card"><h2>Recent evaluations</h2><div class="scroll"><table id="recent"></table></div></div>
+  </section>
+
+  <section class="view" id="evaluate">
+    <header><h1>Evaluate</h1><div class="muted">Paste a question and each model’s answer</div></header>
+    <div class="card"><label for="q">Question</label><textarea id="q" rows="2" placeholder="What did you ask the models?"></textarea></div>
+    <div class="grid three" id="answers"></div>
+    <button id="go">Evaluate answers</button>
+    <div class="muted" id="msg" role="status"></div>
+  </section>
+
+  <section class="view" id="comparison">
+    <header><h1>Comparison</h1><div class="muted">Average score by criterion, all evaluations (sample)</div></header>
+    <div class="card"><div class="chart" style="height:340px"><canvas id="criteria" aria-label="Bar chart of criterion scores" role="img"></canvas></div></div>
+  </section>
+
+  <section class="view" id="history">
+    <header><h1>History</h1><div class="muted">8 most recent of 48 evaluations (sample)</div></header>
+    <div class="card scroll"><table id="all"></table></div>
+  </section>
+</main>
+
+<script>
+// Sample data only
+const models = [
+  {name:'ChatGPT', color:'#8b7cff', avg:8.4, wins:17},
+  {name:'Claude',  color:'#d3a6ff', avg:8.4, wins:16},
+  {name:'Gemini',  color:'#4cb4ff', avg:8.1, wins:12}
+];
+const ties = 3;
+// [question, ChatGPT, Claude, Gemini, date], oldest first
+const evals = [
+  ['What is version control?',8.0,8.3,7.8,'17 Dec'],
+  ['How do vaccines work?',8.3,8.5,7.5,'18 Dec'],
+  ['Plan a three-day study schedule',8.0,8.3,8.3,'19 Dec'],
+  ['Difference between TCP and UDP',8.5,8.8,8.5,'20 Dec'],
+  ['SQL query for duplicate rows',9.0,8.5,8.3,'21 Dec'],
+  ['Summarise causes of inflation',8.0,8.3,8.8,'22 Dec'],
+  ['Explain recursion to a beginner',8.3,9.0,8.0,'23 Dec'],
+  ['How does HTTPS keep data secure?',8.8,8.5,8.3,'24 Dec']
+];
+
+const $ = id => document.getElementById(id);
+const dot = c => `<span class="dot" style="background:${c}"></span>`;
+
+$('overview').innerHTML = [
+  ['Total Evaluations','48','3 answers each'],['Average Score','8.3','Out of 10'],
+  ['Leading Model','ChatGPT','17 wins'],['Total Ties',ties,'6% of evaluations']
+].map(([a,b,c]) => `<div class="card"><div class="muted">${a}</div><div class="big">${b}</div><div class="muted">${c}</div></div>`).join('');
+
+$('models').innerHTML = models.map(m => `<div class="card">
+  <div class="top"><strong>${dot(m.color)}${m.name}</strong><span class="big">${m.avg}</span></div>
+  <div class="bar"><i style="width:${m.avg*10}%;background:${m.color}"></i></div>
+  <div class="muted">Average score · ${m.wins} wins</div></div>`).join('');
+
+const table = rows => '<thead><tr><th>Question</th><th>ChatGPT</th><th>Claude</th><th>Gemini</th><th>Date</th></tr></thead><tbody>' +
+  rows.map(r => {
+    const best = Math.max(r[1], r[2], r[3]);
+    return `<tr><td>${r[0]}</td>${[1,2,3].map(i => `<td style="${r[i]===best ? 'font-weight:700;color:'+models[i-1].color : ''}">${r[i].toFixed(1)}</td>`).join('')}<td class="muted">${r[4]}</td></tr>`;
+  }).join('') + '</tbody>';
+const newest = [...evals].reverse();
+$('recent').innerHTML = table(newest.slice(0,5));
+$('all').innerHTML = table(newest);
+
+$('answers').innerHTML = models.map(m => `<div class="card"><label for="${m.name}">${dot(m.color)}${m.name} answer</label><textarea id="${m.name}" rows="10" placeholder="Paste the answer here"></textarea></div>`).join('');
+$('go').onclick = () => {
+  const filled = [...document.querySelectorAll('#evaluate textarea')].every(t => t.value.trim());
+  $('msg').textContent = filled ? 'Prototype only: scoring is not connected yet.' : 'Please fill in the question and all three answers.';
+};
+
+// Charts (the rest of the page still works if the library fails to load)
+const charts = [];
+if (window.Chart) {
+  Chart.defaults.color = '#9fa8cc';
+  Chart.defaults.borderColor = '#252d52';
+  Chart.defaults.font.family = 'Inter, sans-serif';
+  Chart.defaults.maintainAspectRatio = false;
+  const legend = {position:'bottom', labels:{usePointStyle:true, boxWidth:8}};
+
+  charts.push(new Chart($('trend'), {type:'line', data:{
+    labels: evals.map(e => e[4]),
+    datasets: models.map((m,i) => ({label:m.name, data:evals.map(e => e[i+1]), borderColor:m.color, backgroundColor:m.color, tension:.3}))
+  }, options:{scales:{y:{min:7, max:9.5}, x:{grid:{display:false}}}, plugins:{legend}, interaction:{mode:'index', intersect:false}}}));
+
+  charts.push(new Chart($('share'), {type:'doughnut', data:{
+    labels:[...models.map(m => `${m.name} (${m.wins})`), `Ties (${ties})`],
+    datasets:[{data:[...models.map(m => m.wins), ties], backgroundColor:[...models.map(m => m.color), '#66709c'], borderWidth:3, borderColor:'#131934'}]
+  }, options:{cutout:'70%', plugins:{legend}}}));
+
+  const scores = [[8.6,8.7,7.9,8.4],[8.5,8.6,8.4,8.1],[8.3,8.4,8.0,7.7]];
+  charts.push(new Chart($('criteria'), {type:'bar', data:{
+    labels:['Accuracy','Relevance','Completeness','Clarity'],
+    datasets: models.map((m,i) => ({label:m.name, data:scores[i], backgroundColor:m.color, borderRadius:6}))
+  }, options:{scales:{y:{min:0, max:10}, x:{grid:{display:false}}}, plugins:{legend}}}));
+} else {
+  document.querySelectorAll('.chart').forEach(c => c.textContent = 'Charts need an internet connection to load.');
+}
+
+// Sidebar navigation
+function show() {
+  const id = ['evaluate','comparison','history'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'dashboard';
+  document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === id));
+  document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.hash === '#' + id));
+  charts.forEach(c => c.resize());
+  scrollTo(0,0);
+}
+addEventListener('hashchange', show);
+show();
+</script>
+</body>
+</html>

@@ -1,0 +1,99 @@
+const MODEL = "@cf/zai-org/glm-4.7-flash";
+const TEST_PROMPT = "Reply with a short greeting confirming you are ready.";
+const DEFAULT_TIMEOUT_MS = 60000;
+
+function getRequestTimeoutMs() {
+  const configuredTimeout = process.env.CLOUDFLARE_TIMEOUT_MS;
+  if (configuredTimeout === undefined || configuredTimeout === "") {
+    return DEFAULT_TIMEOUT_MS;
+  }
+
+  const timeoutMs = Number(configuredTimeout);
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) {
+    const error = new Error("CLOUDFLARE_TIMEOUT_MS must be a positive integer.");
+    error.statusCode = 500;
+    throw error;
+  }
+
+  return timeoutMs;
+}
+
+async function generateResponse(prompt) {
+  const {
+    CLOUDFLARE_ACCOUNT_ID: accountId,
+    CLOUDFLARE_API_TOKEN: apiToken
+  } = process.env;
+  if (!accountId || !apiToken) {
+    const error = new Error(
+      "Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN to use Cloudflare AI."
+    );
+    error.statusCode = 503;
+    throw error;
+  }
+
+  const controller = new AbortController();
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, getRequestTimeoutMs());
+
+  try {
+    const response = await fetch(
+      `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${MODEL}`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiToken}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          messages: [{ role: "user", content: prompt }]
+        }),
+        signal: controller.signal
+      }
+    );
+    const data = await response.json();
+
+    if (!response.ok || data?.success !== true) {
+      const providerMessage = Array.isArray(data?.errors)
+        ? data.errors
+          .map((error) => error?.message)
+          .filter((message) => typeof message === "string")
+          .join("; ")
+        : "";
+      const safeMessage = (providerMessage || "No provider error message returned.")
+        .replaceAll(apiToken, "[redacted]")
+        .replaceAll(accountId, "[redacted]")
+        .replace(/[\r\n]/g, " ")
+        .slice(0, 500);
+
+      console.error(`Cloudflare AI request failed (HTTP ${response.status}): ${safeMessage}`);
+      throw new Error("Cloudflare AI request failed.");
+    }
+
+    const text = data.result?.choices?.[0]?.message?.content;
+    if (typeof text !== "string" || !text.trim()) {
+      throw new Error("Cloudflare AI returned no generated text.");
+    }
+
+    return text;
+  } catch (error) {
+    if (timedOut) {
+      const timeoutError = new Error("The Judge took too long to respond.");
+      timeoutError.statusCode = 504;
+      throw timeoutError;
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export function generateTestResponse() {
+  return generateResponse(TEST_PROMPT);
+}
+
+export function generateJudgeResponse(prompt) {
+  return generateResponse(prompt);
+}
