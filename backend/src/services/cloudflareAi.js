@@ -18,7 +18,7 @@ function getRequestTimeoutMs() {
   return timeoutMs;
 }
 
-async function generateResponse(prompt) {
+async function generateResponse(prompt, callContext = {}) {
   const {
     CLOUDFLARE_ACCOUNT_ID: accountId,
     CLOUDFLARE_API_TOKEN: apiToken
@@ -37,6 +37,16 @@ async function generateResponse(prompt) {
     timedOut = true;
     controller.abort();
   }, getRequestTimeoutMs());
+  const startedAt = Date.now();
+  let responseChars = 0;
+  let outcome = "error";
+  const evaluationId = callContext.evaluationId || "test";
+  const attempt = callContext.attempt || 1;
+
+  console.info(
+    `Cloudflare AI call started: evaluationId=${evaluationId} attempt=${attempt} ` +
+    `promptChars=${prompt.length} answerCount=${callContext.answerCount || "n/a"}`
+  );
 
   try {
     const response = await fetch(
@@ -73,13 +83,19 @@ async function generateResponse(prompt) {
     }
 
     const text = data.result?.choices?.[0]?.message?.content;
+    if (typeof text === "string") {
+      responseChars = text.length;
+    }
     if (typeof text !== "string" || !text.trim()) {
+      outcome = "empty_response";
       throw new Error("Cloudflare AI returned no generated text.");
     }
 
+    outcome = "success";
     return text;
   } catch (error) {
     if (timedOut) {
+      outcome = "timeout";
       const timeoutError = new Error("The Judge took too long to respond.");
       timeoutError.statusCode = 504;
       throw timeoutError;
@@ -87,6 +103,11 @@ async function generateResponse(prompt) {
     throw error;
   } finally {
     clearTimeout(timeout);
+    console.info(
+      `Cloudflare AI call completed: evaluationId=${evaluationId} attempt=${attempt} ` +
+      `durationMs=${Date.now() - startedAt} promptChars=${prompt.length} ` +
+      `responseChars=${responseChars} outcome=${outcome}`
+    );
   }
 }
 
@@ -94,6 +115,6 @@ export function generateTestResponse() {
   return generateResponse(TEST_PROMPT);
 }
 
-export function generateJudgeResponse(prompt) {
-  return generateResponse(prompt);
+export function generateJudgeResponse(prompt, callContext) {
+  return generateResponse(prompt, callContext);
 }

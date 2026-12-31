@@ -331,7 +331,9 @@ test("AI endpoint returns friendly errors, times out, and enforces its rate limi
 
 test("normal evaluation retries semantic errors with a clearer prompt", async () => {
   const originalFetch = globalThis.fetch;
+  const originalInfo = console.info;
   const prompts = [];
+  const diagnosticLogs = [];
   const answers = [
     { modelName: "Model A", answer: "Private answer A" },
     { modelName: "Model B", answer: "Private answer B" },
@@ -345,6 +347,7 @@ test("normal evaluation retries semantic errors with a clearer prompt", async ()
     ],
     prompts
   );
+  console.info = (message) => diagnosticLogs.push(message);
 
   try {
     const evaluation = await evaluateAnswers("Question", answers);
@@ -354,8 +357,34 @@ test("normal evaluation retries semantic errors with a clearer prompt", async ()
     assert.match(prompts[1], /Answer 2, criterion clarity/);
     assert.equal(evaluation.results.length, answers.length);
     assert.equal(evaluation.results[1].scores.clarity, 8);
+
+    const callLogs = diagnosticLogs.filter((message) =>
+      message.startsWith("Cloudflare AI call completed:")
+    );
+    const startedCallLogs = diagnosticLogs.filter((message) =>
+      message.startsWith("Cloudflare AI call started:")
+    );
+    const evaluationLog = diagnosticLogs.find((message) =>
+      message.startsWith("Evaluation timing:")
+    );
+    assert.equal(callLogs.length, 2);
+    assert.equal(startedCallLogs.length, 2);
+    assert.ok(startedCallLogs.every((message) => /answerCount=2/.test(message)));
+    assert.ok(callLogs.every((message) => /durationMs=\d+/.test(message)));
+    assert.ok(callLogs.every((message) => /promptChars=\d+/.test(message)));
+    assert.ok(callLogs.every((message) => /responseChars=\d+/.test(message)));
+    assert.ok(callLogs.some((message) => /attempt=1/.test(message)));
+    assert.ok(callLogs.some((message) => /attempt=2/.test(message)));
+    assert.match(evaluationLog, /answerCount=2/);
+    assert.match(evaluationLog, /correctionRetry=true/);
+    assert.match(evaluationLog, /jsonParseValidationMs=\d+/);
+    assert.doesNotMatch(
+      diagnosticLogs.join("\n"),
+      /Private answer A|Private answer B/
+    );
   } finally {
     globalThis.fetch = originalFetch;
+    console.info = originalInfo;
   }
 });
 
