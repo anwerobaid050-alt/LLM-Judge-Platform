@@ -8,7 +8,7 @@ process.env.FRONTEND_ORIGIN = "https://judge.example.test";
 process.env.TRUST_PROXY_HOPS = "0";
 process.env.CLOUDFLARE_ACCOUNT_ID = "test-account";
 process.env.CLOUDFLARE_API_TOKEN = "test-token";
-const { default: app } = await import("../src/app.js");
+const { default: app } = await import("../index.js");
 const { evaluateAnswers, evaluateConsistency } = await import(
   "../src/services/evaluation.js"
 );
