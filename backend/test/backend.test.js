@@ -224,7 +224,7 @@ test("normal and consistency routes return the expected response shapes", async 
     );
 
     globalThis.fetch = mockJudgeResponses(
-      [createJudgeResponse(), createJudgeResponse()],
+      Array.from({ length: 4 }, () => createJudgeResponse([], 1)),
       []
     );
     const consistency = await postJson(
@@ -254,10 +254,14 @@ test("normal and consistency routes return friendly JSON for invalid Judge outpu
   const invalidResponse = createJudgeResponse([
     { answerNumber: 1, field: "verdict", value: "unknown" },
   ]);
+  const invalidProviderResponse = createJudgeResponse(
+    [{ answerNumber: 1, field: "verdict", value: "unknown" }],
+    1
+  );
 
   try {
     globalThis.fetch = mockJudgeResponses(
-      [invalidResponse, invalidResponse],
+      Array.from({ length: 4 }, () => invalidResponse),
       []
     );
     const normal = await postJson("/api/judge/evaluate", requestBody);
@@ -267,7 +271,7 @@ test("normal and consistency routes return friendly JSON for invalid Judge outpu
     assert.equal(normal.body.error, "Unable to evaluate answers. Please try again.");
 
     globalThis.fetch = mockJudgeResponses(
-      [invalidResponse, invalidResponse],
+      Array.from({ length: 4 }, () => invalidProviderResponse),
       []
     );
     const consistency = await postJson("/api/judge/consistency", requestBody);
@@ -393,30 +397,173 @@ test("consistency evaluation uses semantic retry for each judge run", async () =
     { modelName: "Model A", answer: "Answer A" },
     { modelName: "Model B", answer: "Answer B" },
   ];
-  globalThis.fetch = mockJudgeResponses(
-    [
-      createJudgeResponse([
-        {
-          answerNumber: 1,
-          field: "explanations",
-          criterion: "accuracy",
-          value: " ",
-        },
-      ]),
-      createJudgeResponse(),
-      createJudgeResponse(),
-    ],
-    prompts
-  );
+  globalThis.fetch = async (_url, { body }) => {
+    const prompt = JSON.parse(body).messages[0].content;
+    prompts.push(prompt);
+    const invalidAnswerA =
+      prompt.includes("Answer A") && !prompt.includes("Correction:");
+    const content = invalidAnswerA
+      ? createJudgeResponse(
+        [
+          {
+            answerNumber: 1,
+            field: "explanations",
+            criterion: "accuracy",
+            value: " ",
+          },
+        ],
+        1
+      )
+      : createJudgeResponse([], 1);
+
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        success: true,
+        result: { choices: [{ message: { content } }] },
+      }),
+    };
+  };
 
   try {
     const consistency = await evaluateConsistency("Question", answers);
 
     assert.equal(consistency.runCount, 2);
-    assert.equal(prompts.length, 3);
-    assert.match(prompts[1], /Answer 1, criterion accuracy/);
+    assert.equal(prompts.length, 6);
+    assert.equal(
+      prompts.filter((prompt) => prompt.includes("Correction:")).length,
+      2
+    );
+    assert.ok(
+      prompts
+        .filter((prompt) => prompt.includes("Correction:"))
+        .every((prompt) => prompt.includes("Answer 1, criterion accuracy"))
+    );
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+test("consistency evaluates providers in parallel and keeps runs sequential", async () => {
+  const originalFetch = globalThis.fetch;
+  const answers = [
+    { modelName: "ChatGPT", answer: "ChatGPT answer" },
+    { modelName: "Gemini", answer: "Gemini answer" },
+    { modelName: "Claude", answer: "Claude answer" },
+    { modelName: "DeepSeek", answer: "DeepSeek answer" },
+  ];
+  let started = 0;
+  let completed = 0;
+  let active = 0;
+  let maxActive = 0;
+  let secondRunStartedEarly = false;
+  const prompts = [];
+
+  globalThis.fetch = async (_url, { body }) => {
+    const prompt = JSON.parse(body).messages[0].content;
+    const callIndex = started;
+    started += 1;
+    prompts.push(prompt);
+    if (callIndex >= answers.length && completed < answers.length) {
+      secondRunStartedEarly = true;
+    }
+
+    active += 1;
+    maxActive = Math.max(maxActive, active);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    active -= 1;
+    completed += 1;
+
+    const runIndex = Math.floor(callIndex / answers.length);
+    const providerIndex = callIndex % answers.length;
+    const score = runIndex + providerIndex;
+    const content = createScoredJudgeResponse(
+      [{ accuracy: score, relevance: score, completeness: score, clarity: score }],
+      ["correct"]
+    );
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        success: true,
+        result: { choices: [{ message: { content } }] },
+      }),
+    };
+  };
+
+  try {
+    const consistency = await evaluateConsistency("Question", answers);
+
+    assert.equal(started, 8);
+    assert.equal(maxActive, answers.length);
+    assert.equal(secondRunStartedEarly, false);
+    assert.deepEqual(
+      consistency.runs[0].results.map((result) => result.modelName),
+      answers.map((answer) => answer.modelName)
+    );
+    assert.deepEqual(consistency.comparison[0].scores.accuracy.runScores, [0, 1]);
+    assert.equal(consistency.comparison[0].scores.accuracy.average, 0.5);
+    assert.equal(consistency.comparison[0].scores.accuracy.difference, 1);
+    assert.ok(
+      answers.every((answer) =>
+        prompts
+          .slice(0, answers.length)
+          .some((prompt) => prompt.includes(JSON.stringify(answer.answer)))
+      )
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("consistency rejects the whole run when a provider fails", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalError = console.error;
+  const answers = [
+    { modelName: "ChatGPT", answer: "ChatGPT answer" },
+    { modelName: "Gemini", answer: "Gemini answer" },
+    { modelName: "Claude", answer: "Claude answer" },
+    { modelName: "DeepSeek", answer: "DeepSeek answer" },
+  ];
+  let providerCalls = 0;
+  let completedCalls = 0;
+
+  globalThis.fetch = async (_url, { body }) => {
+    const prompt = JSON.parse(body).messages[0].content;
+    providerCalls += 1;
+    await new Promise((resolve) => setTimeout(
+      resolve,
+      prompt.includes("ChatGPT answer") ? 1 : 10
+    ));
+    completedCalls += 1;
+
+    if (prompt.includes("ChatGPT answer")) {
+      throw new Error("ChatGPT provider failed");
+    }
+
+    const content = createJudgeResponse([], 1);
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        success: true,
+        result: { choices: [{ message: { content } }] },
+      }),
+    };
+  };
+  console.error = () => {};
+
+  try {
+    await assert.rejects(
+      evaluateConsistency("Question", answers),
+      /ChatGPT provider failed/
+    );
+    assert.equal(providerCalls, answers.length);
+    assert.equal(completedCalls, answers.length);
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.error = originalError;
   }
 });
 
@@ -529,21 +676,34 @@ test("consistency runs rank verdict-first and expose aggregate verdicts", async 
     { modelName: "Correct answer", answer: "First answer" },
     { modelName: "Incorrect answer", answer: "Second answer" },
   ];
-  const correctRun = createScoredJudgeResponse(
-    [
-      { accuracy: 10, relevance: 0, completeness: 0, clarity: 0 },
-      { accuracy: 0, relevance: 10, completeness: 10, clarity: 10 },
-    ],
-    ["correct", "incorrect"]
-  );
-  const partialRun = createScoredJudgeResponse(
-    [
-      { accuracy: 5, relevance: 0, completeness: 0, clarity: 0 },
-      { accuracy: 0, relevance: 10, completeness: 10, clarity: 10 },
-    ],
-    ["partially_correct", "incorrect"]
-  );
-  globalThis.fetch = mockJudgeResponses([correctRun, partialRun], []);
+  let providerCall = 0;
+  globalThis.fetch = async () => {
+    const runIndex = Math.floor(providerCall / answers.length);
+    const answerIndex = providerCall % answers.length;
+    providerCall += 1;
+    const scores = runIndex === 0
+      ? [
+        { accuracy: 10, relevance: 0, completeness: 0, clarity: 0 },
+        { accuracy: 0, relevance: 10, completeness: 10, clarity: 10 },
+      ][answerIndex]
+      : [
+        { accuracy: 5, relevance: 0, completeness: 0, clarity: 0 },
+        { accuracy: 0, relevance: 10, completeness: 10, clarity: 10 },
+      ][answerIndex];
+    const verdict = runIndex === 0
+      ? ["correct", "incorrect"][answerIndex]
+      : ["partially_correct", "incorrect"][answerIndex];
+    const content = createScoredJudgeResponse([scores], [verdict]);
+
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        success: true,
+        result: { choices: [{ message: { content } }] },
+      }),
+    };
+  };
 
   try {
     const consistency = await evaluateConsistency("Question", answers);

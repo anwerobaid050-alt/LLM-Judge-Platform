@@ -211,6 +211,33 @@ or any text before or after the JSON object. The required structure is:
   );
 }
 
+async function evaluateAnswersInParallel(question, answers) {
+  const outcomes = await Promise.all(
+    answers.map(async (answer) => {
+      try {
+        return {
+          status: "fulfilled",
+          evaluation: await evaluateAnswers(question, [answer])
+        };
+      } catch (error) {
+        return { status: "rejected", error };
+      }
+    })
+  );
+  const failure = outcomes.find((outcome) => outcome.status === "rejected");
+  if (failure) throw failure.error;
+
+  const results = outcomes.map(
+    (outcome) => outcome.evaluation.results[0]
+  );
+  const bestAnswer = results.reduce(
+    (best, result) => ranksHigher(result, best) ? result : best,
+    results[0]
+  );
+
+  return { results, bestAnswer };
+}
+
 function summarizeScores(runScores) {
   const total = runScores.reduce((sum, score) => sum + score, 0);
   const difference = Math.max(...runScores) - Math.min(...runScores);
@@ -237,7 +264,7 @@ export async function evaluateConsistency(question, answers) {
   const runs = [];
   for (let run = 0; run < CONSISTENCY_RUNS; run += 1) {
     try {
-      runs.push(await evaluateAnswers(question, answers));
+      runs.push(await evaluateAnswersInParallel(question, answers));
     } catch (error) {
       const errorType = error instanceof Error ? error.name : "Error";
       let errorMessage = error instanceof Error ? error.message : String(error);
