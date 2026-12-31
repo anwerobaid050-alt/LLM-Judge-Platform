@@ -1,6 +1,6 @@
 const MODEL = "@cf/zai-org/glm-4.7-flash";
 const TEST_PROMPT = "Reply with a short greeting confirming you are ready.";
-const DEFAULT_TIMEOUT_MS = 60000;
+const DEFAULT_TIMEOUT_MS = 120000;
 
 function getRequestTimeoutMs() {
   const configuredTimeout = process.env.CLOUDFLARE_TIMEOUT_MS;
