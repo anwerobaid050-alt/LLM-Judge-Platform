@@ -14,8 +14,6 @@ function App() {
       MODEL_PROVIDERS.map((provider) => [provider, ''])
     ),
     evaluation: null,
-    consistencyResult: null,
-    consistencyMode: false,
     submittedAnswers: [],
     loading: false,
     error: '',

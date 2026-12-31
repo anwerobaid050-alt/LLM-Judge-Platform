@@ -52,13 +52,24 @@ test('saving preserves older and unrecognized history records verbatim', () => {
     ],
     results: [createResult('Old model A', 8), createResult('Old model B', 7)],
   };
+  const legacyConsistencyRecord = {
+    id: 'legacy-consistency-record',
+    createdAt: '2024-02-01T00:00:00.000Z',
+    question: 'Legacy consistency question',
+    answers: [
+      { modelName: 'Old model A', answer: 'First response' },
+      { modelName: 'Old model B', answer: 'Second response' },
+    ],
+    mode: 'consistency',
+    consistency: { legacyPayload: true },
+  };
   const unrecognizedRecord = {
     id: 'older-opaque-record',
     formatVersion: 1,
     savedPayload: { preserved: true },
   };
   const values = installStorage(
-    JSON.stringify([olderRecord, unrecognizedRecord])
+    JSON.stringify([olderRecord, legacyConsistencyRecord, unrecognizedRecord])
   );
 
   assert.equal(readEvaluationHistory().length, 1);
@@ -76,9 +87,10 @@ test('saving preserves older and unrecognized history records verbatim', () => {
   });
 
   const saved = JSON.parse(values.get(STORAGE_KEY));
-  assert.equal(saved.length, 3);
+  assert.equal(saved.length, 4);
   assert.deepEqual(saved[1], olderRecord);
-  assert.deepEqual(saved[2], unrecognizedRecord);
+  assert.deepEqual(saved[2], legacyConsistencyRecord);
+  assert.deepEqual(saved[3], unrecognizedRecord);
 });
 
 test('saving refuses to overwrite unreadable history', () => {

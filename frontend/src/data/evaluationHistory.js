@@ -59,39 +59,6 @@ function matchesResult(left, right) {
   );
 }
 
-function isValidScoreComparison(score, maxScore = 40) {
-  return (
-    Array.isArray(score?.runScores) &&
-    score.runScores.length === 2 &&
-    score.runScores.every(Number.isFinite) &&
-    score.runScores.every((value) => value >= 0 && value <= maxScore) &&
-    Number.isFinite(score.average) &&
-    score.average >= 0 &&
-    score.average <= maxScore &&
-    Number.isFinite(score.difference) &&
-    score.difference >= 0 &&
-    score.difference <= maxScore &&
-    Math.abs(
-      score.average -
-        Number(
-          (
-            score.runScores.reduce((sum, value) => sum + value, 0) /
-            score.runScores.length
-          ).toFixed(2)
-        )
-    ) < 0.001 &&
-    Math.abs(
-      score.difference -
-        Number(
-          (
-            Math.max(...score.runScores) -
-            Math.min(...score.runScores)
-          ).toFixed(2)
-        )
-    ) < 0.001
-  );
-}
-
 function isValidHistoryRecord(record) {
   if (
     !record ||
@@ -134,51 +101,7 @@ function isValidHistoryRecord(record) {
     );
   }
 
-  return (
-    record.mode === 'consistency' &&
-    record.consistency?.runCount === 2 &&
-    Array.isArray(record.consistency.runs) &&
-    record.consistency.runs.length === 2 &&
-    record.consistency.runs.every(
-      (run, index) =>
-        run &&
-        run.run === index + 1 &&
-        Array.isArray(run.results) &&
-        run.results.length === record.answers.length &&
-        run.results.every(
-          (result, resultIndex) =>
-            isValidResult(result) &&
-            result.modelName === record.answers[resultIndex].modelName
-        ) &&
-        isValidResult(run.bestAnswer) &&
-        run.results.some((result) => matchesResult(result, run.bestAnswer))
-    ) &&
-    Array.isArray(record.consistency.comparison) &&
-    record.consistency.comparison.length === record.answers.length &&
-    record.consistency.comparison.every(
-      (model, index) =>
-        model &&
-        model.answerNumber === index + 1 &&
-        model.modelName === record.answers[index].modelName &&
-        (model.verdict === undefined ||
-          VALID_VERDICTS.includes(model.verdict)) &&
-        isValidScoreComparison(model.totalScore) &&
-        model.totalScore.runScores.every(
-          (score, runIndex) =>
-            score ===
-            record.consistency.runs[runIndex].results[index].totalScore
-        ) &&
-        CRITERIA.every(
-          (key) =>
-            isValidScoreComparison(model.scores?.[key], 10) &&
-            model.scores[key].runScores.every(
-              (score, runIndex) =>
-                score ===
-                record.consistency.runs[runIndex].results[index].scores[key]
-            )
-        )
-    )
-  );
+  return false;
 }
 
 export function readEvaluationHistory() {
@@ -249,7 +172,7 @@ export function deleteEvaluationRecord(id) {
   return true;
 }
 
-export function saveEvaluationRecord({ question, answers, evaluation, consistency }) {
+export function saveEvaluationRecord({ question, answers, evaluation }) {
   const record = {
     id:
       typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -258,10 +181,9 @@ export function saveEvaluationRecord({ question, answers, evaluation, consistenc
     createdAt: new Date().toISOString(),
     question,
     answers,
-    mode: consistency ? 'consistency' : 'normal',
-    ...(consistency
-      ? { consistency }
-      : { results: evaluation.results, bestAnswer: evaluation.bestAnswer }),
+    mode: 'normal',
+    results: evaluation.results,
+    bestAnswer: evaluation.bestAnswer,
   };
 
   if (!isValidHistoryRecord(record)) {
@@ -273,18 +195,11 @@ export function saveEvaluationRecord({ question, answers, evaluation, consistenc
 }
 
 function getRecordScores(record) {
-  const scores =
-    record.mode === 'consistency'
-      ? record.consistency.comparison.map((model) => ({
-          modelName: model.modelName,
-          totalScore: model.totalScore.average,
-          verdict: model.verdict,
-        }))
-      : record.results.map(({ modelName, totalScore, verdict }) => ({
-          modelName,
-          totalScore,
-          verdict,
-        }));
+  const scores = record.results.map(({ modelName, totalScore, verdict }) => ({
+    modelName,
+    totalScore,
+    verdict,
+  }));
   const groupedScores = new Map();
 
   for (const score of scores) {
@@ -455,30 +370,14 @@ export function buildComparisonData(history) {
     { key: 'clarity', label: 'Clarity' },
   ];
   const modelScores = new Map();
-  let consistencyEvaluationCount = 0;
 
   for (const record of history) {
-    const consistency = record.mode === 'consistency';
-    if (consistency) consistencyEvaluationCount += 1;
-
     const recordModels = new Map();
-    const results = consistency
-      ? record.consistency.comparison.map((model) => ({
-          modelName: normalizeModelName(model.modelName),
-          totalScore: model.totalScore.average,
-          scores: Object.fromEntries(
-            criteria.map(({ key }) => [key, model.scores[key].average])
-          ),
-          totalDifference: model.totalScore.difference,
-          scoreDifferences: Object.fromEntries(
-            criteria.map(({ key }) => [key, model.scores[key].difference])
-          ),
-        }))
-      : record.results.map((result) => ({
-          modelName: normalizeModelName(result.modelName),
-          totalScore: result.totalScore,
-          scores: result.scores,
-        }));
+    const results = record.results.map((result) => ({
+      modelName: normalizeModelName(result.modelName),
+      totalScore: result.totalScore,
+      scores: result.scores,
+    }));
 
     for (const result of results) {
       const current = recordModels.get(result.modelName) || {
@@ -486,20 +385,10 @@ export function buildComparisonData(history) {
         criteriaScores: Object.fromEntries(
           criteria.map(({ key }) => [key, []])
         ),
-        totalDifferences: [],
-        criteriaDifferences: Object.fromEntries(
-          criteria.map(({ key }) => [key, []])
-        ),
       };
       current.totalScores.push(result.totalScore);
       for (const { key } of criteria) {
         current.criteriaScores[key].push(result.scores[key]);
-      }
-      if (consistency) {
-        current.totalDifferences.push(result.totalDifference);
-        for (const { key } of criteria) {
-          current.criteriaDifferences[key].push(result.scoreDifferences[key]);
-        }
       }
       recordModels.set(result.modelName, current);
     }
@@ -510,30 +399,13 @@ export function buildComparisonData(history) {
         criteriaScores: Object.fromEntries(
           criteria.map(({ key }) => [key, []])
         ),
-        consistencyTotalDifferences: [],
-        consistencyCriteriaDifferences: Object.fromEntries(
-          criteria.map(({ key }) => [key, []])
-        ),
         evaluationCount: 0,
-        consistencyCount: 0,
       };
       model.totalScores.push(average(recordModel.totalScores));
       for (const { key } of criteria) {
         model.criteriaScores[key].push(average(recordModel.criteriaScores[key]));
       }
       model.evaluationCount += 1;
-
-      if (consistency) {
-        model.consistencyCount += 1;
-        model.consistencyTotalDifferences.push(
-          average(recordModel.totalDifferences)
-        );
-        for (const { key } of criteria) {
-          model.consistencyCriteriaDifferences[key].push(
-            average(recordModel.criteriaDifferences[key])
-          );
-        }
-      }
       modelScores.set(name, model);
     }
   }
@@ -547,44 +419,18 @@ export function buildComparisonData(history) {
     averageCriteriaScores: Object.fromEntries(
       criteria.map(({ key }) => [key, average(scores.criteriaScores[key])])
     ),
-    consistencyCount: scores.consistencyCount,
-    averageTotalDifference: scores.consistencyCount
-      ? average(scores.consistencyTotalDifferences)
-      : null,
-    averageCriteriaDifferences: Object.fromEntries(
-      criteria.map(({ key }) => [
-        key,
-        scores.consistencyCount
-          ? average(scores.consistencyCriteriaDifferences[key])
-          : null,
-      ])
-    ),
   }));
-  const consistencyModels = models.filter(
-    (model) => model.consistencyCount > 0
-  );
 
   return {
     evaluationCount: history.length,
-    consistencyEvaluationCount,
     criteria,
     models,
-    consistencyModels,
     criteriaScores: criteria.map((criterion) => ({
       criterion: criterion.label,
       ...Object.fromEntries(
         models.map((model) => [
           model.chartKey,
           model.averageCriteriaScores[criterion.key],
-        ])
-      ),
-    })),
-    consistencyCriteriaDifferences: criteria.map((criterion) => ({
-      criterion: criterion.label,
-      ...Object.fromEntries(
-        consistencyModels.map((model) => [
-          model.chartKey,
-          model.averageCriteriaDifferences[criterion.key],
         ])
       ),
     })),

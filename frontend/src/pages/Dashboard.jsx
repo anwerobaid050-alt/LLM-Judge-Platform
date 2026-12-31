@@ -376,9 +376,7 @@ function Dashboard() {
                           {evaluation.question}
                         </div>
                         <div className="muted recent-evaluation-meta">
-                          {evaluation.mode === 'consistency'
-                            ? 'Consistency (average)'
-                            : 'Normal'}
+                          Normal
                           {' · '}
                           {formatEvaluationDate(evaluation.createdAt)}
                         </div>

@@ -20,14 +20,6 @@ const CRITERIA = [
 ];
 
 function getRecordScores(record) {
-  if (record.mode === 'consistency') {
-    return record.consistency.comparison.map((model) => ({
-      modelName: model.modelName,
-      totalScore: model.totalScore.average,
-      verdict: model.verdict,
-    }));
-  }
-
   return record.results.map(({ modelName, totalScore, verdict }) => ({
     modelName,
     totalScore,
@@ -66,18 +58,15 @@ function ScoreDetails({ result }) {
 }
 
 function HistoryDetails({ record }) {
-  const bestResultIndex =
-    record.mode === 'normal'
-      ? record.bestAnswer
-        ? findBestAnswerIndex(record.results, record.bestAnswer)
-        : record.results.reduce(
-            (bestIndex, result, index, results) =>
-              result.totalScore > results[bestIndex].totalScore
-                ? index
-                : bestIndex,
-            0
-          )
-      : -1;
+  const bestResultIndex = record.bestAnswer
+    ? findBestAnswerIndex(record.results, record.bestAnswer)
+    : record.results.reduce(
+        (bestIndex, result, index, results) =>
+          result.totalScore > results[bestIndex].totalScore
+            ? index
+            : bestIndex,
+        0
+      );
 
   return (
     <section className="card history-details" aria-label="Evaluation details">
@@ -85,10 +74,7 @@ function HistoryDetails({ record }) {
         <div>
           <h2>Evaluation details</h2>
           <div className="muted">
-            {record.mode === 'consistency'
-              ? 'Consistency evaluation'
-              : 'Normal evaluation'}
-            {' · '}
+            Normal evaluation ·{' '}
             {new Date(record.createdAt).toLocaleString()}
           </div>
         </div>
@@ -111,131 +97,35 @@ function HistoryDetails({ record }) {
         </div>
       </section>
 
-      {record.mode === 'normal' ? (
-        <>
-          <section className="history-detail-section">
-            <h3>Model scores</h3>
-            <div className="grid two history-result-grid">
-              {record.results.map((result, index) => (
-                <article
-                  className="card history-result-card"
-                  key={`${result.modelName}-${index}`}
-                >
-                  <div className="history-result-heading">
-                    <div className="result-model-heading">
-                      <h4>{result.modelName}</h4>
-                      <VerdictBadge verdict={result.verdict} />
-                    </div>
-                    <strong>{result.totalScore} / 40</strong>
-                  </div>
-                  <ScoreDetails result={result} />
-                </article>
-              ))}
-            </div>
-          </section>
-
-          <section className="card best-answer history-best-answer">
-            <h3>Best-performing answer · {record.results[bestResultIndex].modelName}</h3>
-            <div className="muted">
-              {record.results[bestResultIndex].totalScore} / 40
-            </div>
-            <VerdictBadge verdict={record.results[bestResultIndex].verdict} />
-            <p>{record.answers[bestResultIndex].answer}</p>
-          </section>
-        </>
-      ) : (
-        <>
-          {record.consistency.runs.map((run) => {
-            const bestIndex = findBestAnswerIndex(run.results, run.bestAnswer);
-
-            return (
-              <section className="history-detail-section history-run" key={run.run}>
-                <h3>Run {run.run}</h3>
-                <div className="grid two history-result-grid">
-                  {run.results.map((result, index) => (
-                    <article
-                      className="card history-result-card"
-                      key={`${result.modelName}-${index}`}
-                    >
-                      <div className="history-result-heading">
-                        <div className="result-model-heading">
-                          <h4>{result.modelName}</h4>
-                          <VerdictBadge verdict={result.verdict} />
-                        </div>
-                        <strong>{result.totalScore} / 40</strong>
-                      </div>
-                      <ScoreDetails result={result} />
-                    </article>
-                  ))}
+      <section className="history-detail-section">
+        <h3>Model scores</h3>
+        <div className="grid two history-result-grid">
+          {record.results.map((result, index) => (
+            <article
+              className="card history-result-card"
+              key={`${result.modelName}-${index}`}
+            >
+              <div className="history-result-heading">
+                <div className="result-model-heading">
+                  <h4>{result.modelName}</h4>
+                  <VerdictBadge verdict={result.verdict} />
                 </div>
-                <section className="card best-answer history-best-answer">
-                  <h4>Best-performing answer · {run.bestAnswer.modelName}</h4>
-                  <div className="muted">{run.bestAnswer.totalScore} / 40</div>
-                  <VerdictBadge verdict={run.bestAnswer.verdict} />
-                  {bestIndex >= 0 ? (
-                    <p>{record.answers[bestIndex].answer}</p>
-                  ) : (
-                    <p className="muted">
-                      The answer text for this result is not available.
-                    </p>
-                  )}
-                </section>
-              </section>
-            );
-          })}
+                <strong>{result.totalScore} / 40</strong>
+              </div>
+              <ScoreDetails result={result} />
+            </article>
+          ))}
+        </div>
+      </section>
 
-          <section className="history-detail-section">
-            <h3>Run comparison</h3>
-            <p className="muted">
-              Score differences compare the two runs; a smaller difference means
-              more consistent scores.
-            </p>
-            <div className="grid two history-comparison-grid">
-              {record.consistency.comparison.map((model) => (
-                <article className="card history-comparison-card" key={model.modelName}>
-                  <div className="result-model-heading">
-                    <h4>{model.modelName}</h4>
-                    <VerdictBadge verdict={model.verdict} />
-                  </div>
-                  <div className="scroll">
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Score</th>
-                          <th>Run 1</th>
-                          <th>Run 2</th>
-                          <th>Average</th>
-                          <th>Difference</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr>
-                          <td>Total</td>
-                          {model.totalScore.runScores.map((score, index) => (
-                            <td key={index}>{score.toFixed(2)}</td>
-                          ))}
-                          <td>{model.totalScore.average.toFixed(2)}</td>
-                          <td>{model.totalScore.difference.toFixed(2)}</td>
-                        </tr>
-                        {CRITERIA.map(({ key, label }) => (
-                          <tr key={key}>
-                            <td>{label}</td>
-                            {model.scores[key].runScores.map((score, index) => (
-                              <td key={index}>{score.toFixed(2)}</td>
-                            ))}
-                            <td>{model.scores[key].average.toFixed(2)}</td>
-                            <td>{model.scores[key].difference.toFixed(2)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </article>
-              ))}
-            </div>
-          </section>
-        </>
-      )}
+      <section className="card best-answer history-best-answer">
+        <h3>Best-performing answer · {record.results[bestResultIndex].modelName}</h3>
+        <div className="muted">
+          {record.results[bestResultIndex].totalScore} / 40
+        </div>
+        <VerdictBadge verdict={record.results[bestResultIndex].verdict} />
+        <p>{record.answers[bestResultIndex].answer}</p>
+      </section>
     </section>
   );
 }
@@ -324,16 +214,13 @@ function History() {
           {visibleRecords.map((record) => {
             const isSelected = selectedId === record.id;
             const scores = getRecordScores(record);
-            const isConsistency = record.mode === 'consistency';
 
             return (
               <article className="card history-entry" key={record.id}>
                 <div className="history-entry-heading">
                   <div className="history-entry-content">
                     <div className="history-badges">
-                      <span className={`history-mode ${isConsistency ? 'consistency' : ''}`}>
-                        {isConsistency ? 'Consistency' : 'Normal'}
-                      </span>
+                      <span className="history-mode">Normal</span>
                       <span className="muted">
                         {new Date(record.createdAt).toLocaleString()}
                       </span>
@@ -354,7 +241,6 @@ function History() {
                           ) : null}
                           {': '}
                           {score.totalScore.toFixed(1)} / 40
-                          {isConsistency ? ' average' : ''}
                         </span>
                       ))}
                     </div>

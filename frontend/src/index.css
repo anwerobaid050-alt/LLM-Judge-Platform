@@ -264,16 +264,10 @@ h2 {
   gap: 12px;
 }
 
-.comparison-model-card,
-.consistency-model-card {
+.comparison-model-card {
   display: grid;
   align-content: start;
   gap: 8px;
-}
-
-.consistency-model-card h3 {
-  margin: 0;
-  font-size: 15px;
 }
 
 .comparison-chart-grid {
@@ -291,14 +285,6 @@ h2 {
 
 .comparison-chart {
   height: 300px;
-}
-
-.consistency-differences {
-  display: grid;
-  gap: 4px;
-  margin: 4px 0 0;
-  padding-left: 18px;
-  color: var(--muted);
 }
 
 .top {
@@ -546,81 +532,6 @@ th {
   opacity: 0.7;
 }
 
-.consistency-toggle {
-  position: relative;
-  display: flex !important;
-  align-items: center;
-  gap: 9px;
-  width: fit-content;
-  margin-right: auto;
-  color: var(--text);
-  cursor: pointer;
-}
-
-.evaluate-page .consistency-toggle input[type='checkbox'] {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
-}
-
-.consistency-switch-track {
-  position: relative;
-  flex: none;
-  width: 38px;
-  height: 22px;
-  border: 1px solid #495276;
-  border-radius: 999px;
-  background: #252d52;
-  transition: background 160ms ease, border-color 160ms ease;
-}
-
-.consistency-switch-track::after {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: #eef0fb;
-  content: '';
-  transition: transform 160ms ease;
-}
-
-.consistency-toggle input:checked + .consistency-switch-track {
-  border-color: #6a4fe0;
-  background: linear-gradient(90deg, #6a4fe0, #3a70e0);
-}
-
-.consistency-toggle input:checked + .consistency-switch-track::after {
-  transform: translateX(16px);
-}
-
-.consistency-toggle input:focus-visible + .consistency-switch-track {
-  outline: 2px solid #a99aff;
-  outline-offset: 2px;
-}
-
-.consistency-toggle input:disabled + .consistency-switch-track {
-  opacity: 0.65;
-}
-
-.consistency-toggle.disabled {
-  cursor: not-allowed;
-}
-
-.consistency-switch-status {
-  min-width: 28px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
-}
-
 .evaluate-answers {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -709,46 +620,6 @@ th {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 18px;
-}
-
-.consistency-runs {
-  display: grid;
-  gap: 18px;
-}
-
-.consistency-run {
-  display: grid;
-  gap: 16px;
-}
-
-.consistency-run > h2,
-.consistency-summary > h2 {
-  margin-bottom: 0;
-}
-
-.consistency-summary {
-  display: grid;
-  gap: 16px;
-}
-
-.consistency-summary-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px;
-}
-
-.consistency-summary-card {
-  min-width: 0;
-  padding: 16px;
-}
-
-.consistency-summary-card h3 {
-  margin: 0 0 10px;
-  font-size: 15px;
-}
-
-.consistency-table {
-  min-width: 500px;
 }
 
 .result-card {
@@ -904,11 +775,6 @@ th {
   font-weight: 600;
 }
 
-.history-mode.consistency {
-  border-color: #36557e;
-  color: #a7d8ff;
-}
-
 .history-providers {
   overflow-wrap: anywhere;
 }
@@ -1052,19 +918,16 @@ th {
 }
 
 .history-answer-grid,
-.history-result-grid,
-.history-comparison-grid {
+.history-result-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .history-answer-card,
-.history-result-card,
-.history-comparison-card {
+.history-result-card {
   padding: 16px;
 }
 
-.history-answer-card h4,
-.history-comparison-card h4 {
+.history-answer-card h4 {
   margin: 0 0 8px;
   font-size: 14px;
 }
@@ -1124,19 +987,6 @@ th {
   overflow-wrap: anywhere;
 }
 
-.history-run {
-  padding-top: 16px;
-  border-top: 1px solid var(--line);
-}
-
-.history-comparison-card {
-  min-width: 0;
-}
-
-.history-comparison-card table {
-  min-width: 500px;
-}
-
 @keyframes evaluate-spin {
   to {
     transform: rotate(360deg);
@@ -1158,11 +1008,9 @@ th {
 
   .evaluate-answers,
   .evaluate-results-grid,
-  .consistency-summary-grid,
   .comparison-chart-grid,
   .history-answer-grid,
-  .history-result-grid,
-  .history-comparison-grid {
+  .history-result-grid {
     grid-template-columns: 1fr;
   }
 }

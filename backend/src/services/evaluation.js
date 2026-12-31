@@ -1,7 +1,6 @@
 import { generateJudgeResponse } from "./cloudflareAi.js";
 
 const CRITERIA = ["accuracy", "relevance", "completeness", "clarity"];
-const CONSISTENCY_RUNS = 2;
 const VERDICT_RANK = {
   incorrect: 0,
   partially_correct: 1,
@@ -209,104 +208,4 @@ or any text before or after the JSON object. The required structure is:
   return requestJudgeJson(prompt, (response) =>
     validateEvaluationResponse(response, answers)
   );
-}
-
-async function evaluateAnswersInParallel(question, answers) {
-  const outcomes = await Promise.all(
-    answers.map(async (answer) => {
-      try {
-        return {
-          status: "fulfilled",
-          evaluation: await evaluateAnswers(question, [answer])
-        };
-      } catch (error) {
-        return { status: "rejected", error };
-      }
-    })
-  );
-  const failure = outcomes.find((outcome) => outcome.status === "rejected");
-  if (failure) throw failure.error;
-
-  const results = outcomes.map(
-    (outcome) => outcome.evaluation.results[0]
-  );
-  const bestAnswer = results.reduce(
-    (best, result) => ranksHigher(result, best) ? result : best,
-    results[0]
-  );
-
-  return { results, bestAnswer };
-}
-
-function summarizeScores(runScores) {
-  const total = runScores.reduce((sum, score) => sum + score, 0);
-  const difference = Math.max(...runScores) - Math.min(...runScores);
-
-  return {
-    runScores,
-    difference: Number(difference.toFixed(2)),
-    average: Number((total / runScores.length).toFixed(2))
-  };
-}
-
-function getConsistencyVerdict(runs, answerIndex) {
-  return runs
-    .map((run) => run.results[answerIndex].verdict)
-    .reduce(
-      (leastCorrect, verdict) =>
-        VERDICT_RANK[verdict] < VERDICT_RANK[leastCorrect]
-          ? verdict
-          : leastCorrect
-    );
-}
-
-export async function evaluateConsistency(question, answers) {
-  const runs = [];
-  for (let run = 0; run < CONSISTENCY_RUNS; run += 1) {
-    try {
-      runs.push(await evaluateAnswersInParallel(question, answers));
-    } catch (error) {
-      const errorType = error instanceof Error ? error.name : "Error";
-      let errorMessage = error instanceof Error ? error.message : String(error);
-
-      for (const secret of [
-        process.env.CLOUDFLARE_API_TOKEN,
-        process.env.CLOUDFLARE_ACCOUNT_ID
-      ]) {
-        if (secret) {
-          errorMessage = errorMessage.replaceAll(secret, "[redacted]");
-        }
-      }
-
-      console.error(
-        `Consistency evaluation run ${run + 1}/${CONSISTENCY_RUNS} failed (${errorType}): ${errorMessage}`
-      );
-      throw error;
-    }
-  }
-
-  const comparison = answers.map((answer, answerIndex) => {
-    const scores = {};
-    for (const criterion of CRITERIA) {
-      scores[criterion] = summarizeScores(
-        runs.map((result) => result.results[answerIndex].scores[criterion])
-      );
-    }
-
-    return {
-      answerNumber: answerIndex + 1,
-      modelName: answer.modelName,
-      verdict: getConsistencyVerdict(runs, answerIndex),
-      scores,
-      totalScore: summarizeScores(
-        runs.map((result) => result.results[answerIndex].totalScore)
-      )
-    };
-  });
-
-  return {
-    runCount: CONSISTENCY_RUNS,
-    runs: runs.map((result, index) => ({ run: index + 1, ...result })),
-    comparison
-  };
 }

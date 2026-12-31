@@ -9,9 +9,7 @@ process.env.TRUST_PROXY_HOPS = "0";
 process.env.CLOUDFLARE_ACCOUNT_ID = "test-account";
 process.env.CLOUDFLARE_API_TOKEN = "test-token";
 const { default: app } = await import("../index.js");
-const { evaluateAnswers, evaluateConsistency } = await import(
-  "../src/services/evaluation.js"
-);
+const { evaluateAnswers } = await import("../src/services/evaluation.js");
 
 const server = app.listen(0);
 await new Promise((resolve) => server.once("listening", resolve));
@@ -128,9 +126,9 @@ test("malformed and oversized requests and unknown routes return JSON errors", a
     "/api/judge/evaluate",
     JSON.stringify({ question: "Question", answers: [] })
   );
-  const invalidConsistency = await postJson(
+  const removedConsistencyRoute = await postJson(
     "/api/judge/consistency",
-    JSON.stringify({ question: "Question", answers: [] })
+    "{}"
   );
   const notFound = await postJson("/api/judge/missing", "{}");
 
@@ -153,10 +151,10 @@ test("malformed and oversized requests and unknown routes return JSON errors", a
     invalidEvaluation.body.error,
     "At least two answers are required."
   );
-  assert.equal(invalidConsistency.status, 400);
+  assert.equal(removedConsistencyRoute.status, 404);
   assert.equal(
-    invalidConsistency.body.error,
-    "At least two answers are required."
+    removedConsistencyRoute.body.error,
+    "The requested endpoint was not found."
   );
 
   assert.equal(notFound.status, 404);
@@ -194,7 +192,7 @@ test("configured frontend origin can call API routes", async () => {
   assert.equal(rejectedOrigin.headers.get("access-control-allow-origin"), null);
 });
 
-test("normal and consistency routes return the expected response shapes", async () => {
+test("normal evaluation route returns the expected response shape", async () => {
   const originalFetch = globalThis.fetch;
   const answers = [
     { modelName: "Model A", answer: "Answer A" },
@@ -223,28 +221,12 @@ test("normal and consistency routes return the expected response shapes", async 
       answers.map((answer) => answer.modelName)
     );
 
-    globalThis.fetch = mockJudgeResponses(
-      Array.from({ length: 4 }, () => createJudgeResponse([], 1)),
-      []
-    );
-    const consistency = await postJson(
-      "/api/judge/consistency",
-      requestBody,
-      { Origin: process.env.FRONTEND_ORIGIN }
-    );
-
-    assert.equal(consistency.status, 200);
-    assert.match(consistency.contentType, /application\/json/);
-    assert.equal(consistency.body.runCount, 2);
-    assert.equal(consistency.body.runs.length, 2);
-    assert.equal(consistency.body.comparison.length, answers.length);
-    assert.equal(consistency.body.comparison[0].verdict, "partially_correct");
   } finally {
     globalThis.fetch = originalFetch;
   }
 });
 
-test("normal and consistency routes return friendly JSON for invalid Judge output", async () => {
+test("normal evaluation returns friendly JSON for invalid Judge output", async () => {
   const originalFetch = globalThis.fetch;
   const answers = [
     { modelName: "Model A", answer: "Answer A" },
@@ -254,14 +236,9 @@ test("normal and consistency routes return friendly JSON for invalid Judge outpu
   const invalidResponse = createJudgeResponse([
     { answerNumber: 1, field: "verdict", value: "unknown" },
   ]);
-  const invalidProviderResponse = createJudgeResponse(
-    [{ answerNumber: 1, field: "verdict", value: "unknown" }],
-    1
-  );
-
   try {
     globalThis.fetch = mockJudgeResponses(
-      Array.from({ length: 4 }, () => invalidResponse),
+      [invalidResponse, invalidResponse],
       []
     );
     const normal = await postJson("/api/judge/evaluate", requestBody);
@@ -270,18 +247,6 @@ test("normal and consistency routes return friendly JSON for invalid Judge outpu
     assert.match(normal.contentType, /application\/json/);
     assert.equal(normal.body.error, "Unable to evaluate answers. Please try again.");
 
-    globalThis.fetch = mockJudgeResponses(
-      Array.from({ length: 4 }, () => invalidProviderResponse),
-      []
-    );
-    const consistency = await postJson("/api/judge/consistency", requestBody);
-
-    assert.equal(consistency.status, 502);
-    assert.match(consistency.contentType, /application\/json/);
-    assert.equal(
-      consistency.body.error,
-      "Unable to evaluate answers. Please try again."
-    );
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -339,7 +304,11 @@ test("AI endpoint returns friendly errors, times out, and enforces its rate limi
       "The server is misconfigured. Please contact support."
     );
 
-    const rateLimited = await postJson("/api/judge/test", "{}");
+    let rateLimited;
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      rateLimited = await postJson("/api/judge/test", "{}");
+      if (rateLimited.status === 429) break;
+    }
     assert.equal(rateLimited.status, 429);
     assert.match(rateLimited.contentType, /application\/json/);
     assert.equal(typeof rateLimited.body.error, "string");
@@ -387,183 +356,6 @@ test("normal evaluation retries semantic errors with a clearer prompt", async ()
     assert.equal(evaluation.results[1].scores.clarity, 8);
   } finally {
     globalThis.fetch = originalFetch;
-  }
-});
-
-test("consistency evaluation uses semantic retry for each judge run", async () => {
-  const originalFetch = globalThis.fetch;
-  const prompts = [];
-  const answers = [
-    { modelName: "Model A", answer: "Answer A" },
-    { modelName: "Model B", answer: "Answer B" },
-  ];
-  globalThis.fetch = async (_url, { body }) => {
-    const prompt = JSON.parse(body).messages[0].content;
-    prompts.push(prompt);
-    const invalidAnswerA =
-      prompt.includes("Answer A") && !prompt.includes("Correction:");
-    const content = invalidAnswerA
-      ? createJudgeResponse(
-        [
-          {
-            answerNumber: 1,
-            field: "explanations",
-            criterion: "accuracy",
-            value: " ",
-          },
-        ],
-        1
-      )
-      : createJudgeResponse([], 1);
-
-    return {
-      ok: true,
-      status: 200,
-      json: async () => ({
-        success: true,
-        result: { choices: [{ message: { content } }] },
-      }),
-    };
-  };
-
-  try {
-    const consistency = await evaluateConsistency("Question", answers);
-
-    assert.equal(consistency.runCount, 2);
-    assert.equal(prompts.length, 6);
-    assert.equal(
-      prompts.filter((prompt) => prompt.includes("Correction:")).length,
-      2
-    );
-    assert.ok(
-      prompts
-        .filter((prompt) => prompt.includes("Correction:"))
-        .every((prompt) => prompt.includes("Answer 1, criterion accuracy"))
-    );
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
-
-test("consistency evaluates providers in parallel and keeps runs sequential", async () => {
-  const originalFetch = globalThis.fetch;
-  const answers = [
-    { modelName: "ChatGPT", answer: "ChatGPT answer" },
-    { modelName: "Gemini", answer: "Gemini answer" },
-    { modelName: "Claude", answer: "Claude answer" },
-    { modelName: "DeepSeek", answer: "DeepSeek answer" },
-  ];
-  let started = 0;
-  let completed = 0;
-  let active = 0;
-  let maxActive = 0;
-  let secondRunStartedEarly = false;
-  const prompts = [];
-
-  globalThis.fetch = async (_url, { body }) => {
-    const prompt = JSON.parse(body).messages[0].content;
-    const callIndex = started;
-    started += 1;
-    prompts.push(prompt);
-    if (callIndex >= answers.length && completed < answers.length) {
-      secondRunStartedEarly = true;
-    }
-
-    active += 1;
-    maxActive = Math.max(maxActive, active);
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    active -= 1;
-    completed += 1;
-
-    const runIndex = Math.floor(callIndex / answers.length);
-    const providerIndex = callIndex % answers.length;
-    const score = runIndex + providerIndex;
-    const content = createScoredJudgeResponse(
-      [{ accuracy: score, relevance: score, completeness: score, clarity: score }],
-      ["correct"]
-    );
-    return {
-      ok: true,
-      status: 200,
-      json: async () => ({
-        success: true,
-        result: { choices: [{ message: { content } }] },
-      }),
-    };
-  };
-
-  try {
-    const consistency = await evaluateConsistency("Question", answers);
-
-    assert.equal(started, 8);
-    assert.equal(maxActive, answers.length);
-    assert.equal(secondRunStartedEarly, false);
-    assert.deepEqual(
-      consistency.runs[0].results.map((result) => result.modelName),
-      answers.map((answer) => answer.modelName)
-    );
-    assert.deepEqual(consistency.comparison[0].scores.accuracy.runScores, [0, 1]);
-    assert.equal(consistency.comparison[0].scores.accuracy.average, 0.5);
-    assert.equal(consistency.comparison[0].scores.accuracy.difference, 1);
-    assert.ok(
-      answers.every((answer) =>
-        prompts
-          .slice(0, answers.length)
-          .some((prompt) => prompt.includes(JSON.stringify(answer.answer)))
-      )
-    );
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
-
-test("consistency rejects the whole run when a provider fails", async () => {
-  const originalFetch = globalThis.fetch;
-  const originalError = console.error;
-  const answers = [
-    { modelName: "ChatGPT", answer: "ChatGPT answer" },
-    { modelName: "Gemini", answer: "Gemini answer" },
-    { modelName: "Claude", answer: "Claude answer" },
-    { modelName: "DeepSeek", answer: "DeepSeek answer" },
-  ];
-  let providerCalls = 0;
-  let completedCalls = 0;
-
-  globalThis.fetch = async (_url, { body }) => {
-    const prompt = JSON.parse(body).messages[0].content;
-    providerCalls += 1;
-    await new Promise((resolve) => setTimeout(
-      resolve,
-      prompt.includes("ChatGPT answer") ? 1 : 10
-    ));
-    completedCalls += 1;
-
-    if (prompt.includes("ChatGPT answer")) {
-      throw new Error("ChatGPT provider failed");
-    }
-
-    const content = createJudgeResponse([], 1);
-    return {
-      ok: true,
-      status: 200,
-      json: async () => ({
-        success: true,
-        result: { choices: [{ message: { content } }] },
-      }),
-    };
-  };
-  console.error = () => {};
-
-  try {
-    await assert.rejects(
-      evaluateConsistency("Question", answers),
-      /ChatGPT provider failed/
-    );
-    assert.equal(providerCalls, answers.length);
-    assert.equal(completedCalls, answers.length);
-  } finally {
-    globalThis.fetch = originalFetch;
-    console.error = originalError;
   }
 });
 
@@ -665,59 +457,6 @@ test("normal ranking applies verdict, score, then original order", async () => {
         answers.map((answer) => answer.modelName)
       );
     }
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
-
-test("consistency runs rank verdict-first and expose aggregate verdicts", async () => {
-  const originalFetch = globalThis.fetch;
-  const answers = [
-    { modelName: "Correct answer", answer: "First answer" },
-    { modelName: "Incorrect answer", answer: "Second answer" },
-  ];
-  let providerCall = 0;
-  globalThis.fetch = async () => {
-    const runIndex = Math.floor(providerCall / answers.length);
-    const answerIndex = providerCall % answers.length;
-    providerCall += 1;
-    const scores = runIndex === 0
-      ? [
-        { accuracy: 10, relevance: 0, completeness: 0, clarity: 0 },
-        { accuracy: 0, relevance: 10, completeness: 10, clarity: 10 },
-      ][answerIndex]
-      : [
-        { accuracy: 5, relevance: 0, completeness: 0, clarity: 0 },
-        { accuracy: 0, relevance: 10, completeness: 10, clarity: 10 },
-      ][answerIndex];
-    const verdict = runIndex === 0
-      ? ["correct", "incorrect"][answerIndex]
-      : ["partially_correct", "incorrect"][answerIndex];
-    const content = createScoredJudgeResponse([scores], [verdict]);
-
-    return {
-      ok: true,
-      status: 200,
-      json: async () => ({
-        success: true,
-        result: { choices: [{ message: { content } }] },
-      }),
-    };
-  };
-
-  try {
-    const consistency = await evaluateConsistency("Question", answers);
-
-    assert.equal(consistency.runs.length, 2);
-    assert.ok(
-      consistency.runs.every(
-        (run) => run.bestAnswer.modelName === "Correct answer"
-      )
-    );
-    assert.deepEqual(
-      consistency.comparison.map((model) => model.verdict),
-      ["partially_correct", "incorrect"]
-    );
   } finally {
     globalThis.fetch = originalFetch;
   }

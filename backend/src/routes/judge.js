@@ -1,10 +1,7 @@
 import { Router } from "express";
 import { generateTestResponse } from "../services/cloudflareAi.js";
 import { judgeRateLimit } from "../middleware/rateLimit.js";
-import {
-  evaluateAnswers,
-  evaluateConsistency
-} from "../services/evaluation.js";
+import { evaluateAnswers } from "../services/evaluation.js";
 
 const router = Router();
 
@@ -82,21 +79,6 @@ router.post("/evaluate", judgeRateLimit, async (req, res) => {
   try {
     const evaluation = await evaluateAnswers(question.trim(), answers);
     res.json(evaluation);
-  } catch (error) {
-    sendEvaluationError(res, error);
-  }
-});
-
-router.post("/consistency", judgeRateLimit, async (req, res) => {
-  const { question, answers } = req.body || {};
-  const validationError = validateEvaluationRequest(question, answers);
-  if (validationError) {
-    return res.status(400).json({ error: validationError });
-  }
-
-  try {
-    const consistency = await evaluateConsistency(question.trim(), answers);
-    res.json(consistency);
   } catch (error) {
     sendEvaluationError(res, error);
   }
