@@ -148,15 +148,24 @@ async function generateResponse(prompt, callContext = {}) {
       throw new Error("Cloudflare AI request failed.");
     }
 
-    const text = data.result?.response;
-    if (typeof text === "string") {
-      responseChars = text.length;
+    const modelResponse = data.result?.response;
+    let text;
+    if (typeof modelResponse === "string") {
+      text = modelResponse;
+    } else if (
+      modelResponse !== null &&
+      typeof modelResponse === "object" &&
+      !Array.isArray(modelResponse)
+    ) {
+      text = JSON.stringify(modelResponse);
     }
+
     if (typeof text !== "string" || !text.trim()) {
       outcome = "empty_response";
       throw new Error("Cloudflare AI returned no generated text.");
     }
 
+    responseChars = text.length;
     outcome = "success";
     return text;
   } catch (error) {

@@ -228,6 +228,87 @@ test("normal evaluation route returns the expected response shape", async () => 
   }
 });
 
+test("normal evaluation accepts Cloudflare's structured object response", async () => {
+  const originalFetch = globalThis.fetch;
+  const prompts = [];
+  const answers = [
+    { modelName: "Model A", answer: "Answer A" },
+    { modelName: "Model B", answer: "Answer B" },
+  ];
+
+  try {
+    globalThis.fetch = mockJudgeResponses(
+      [JSON.parse(createJudgeResponse())],
+      prompts
+    );
+    const normal = await postJson(
+      "/api/judge/evaluate",
+      JSON.stringify({ question: "Question", answers })
+    );
+
+    assert.equal(normal.status, 200);
+    assert.equal(normal.body.results.length, answers.length);
+    assert.equal(prompts.length, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("empty and unsupported Cloudflare responses are rejected", async () => {
+  const originalFetch = globalThis.fetch;
+  const invalidResponses = [
+    "",
+    "  ",
+    null,
+    undefined,
+    42,
+    false,
+    [],
+  ];
+
+  try {
+    for (const response of invalidResponses) {
+      const prompts = [];
+      globalThis.fetch = mockJudgeResponses([response], prompts);
+
+      await assert.rejects(
+        evaluateAnswers("Question", [
+          { modelName: "Model A", answer: "Answer A" },
+          { modelName: "Model B", answer: "Answer B" },
+        ]),
+        /Cloudflare AI returned no generated text/
+      );
+      assert.equal(prompts.length, 1);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("invalid object responses use the existing single correction retry", async () => {
+  const originalFetch = globalThis.fetch;
+  const prompts = [];
+  const invalidResponse = {};
+
+  try {
+    globalThis.fetch = mockJudgeResponses(
+      [invalidResponse, invalidResponse],
+      prompts
+    );
+
+    await assert.rejects(
+      evaluateAnswers("Question", [
+        { modelName: "Model A", answer: "Answer A" },
+        { modelName: "Model B", answer: "Answer B" },
+      ]),
+      /The response must contain exactly 2 evaluations/
+    );
+    assert.equal(prompts.length, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("normal evaluation returns friendly JSON for invalid Judge output", async () => {
   const originalFetch = globalThis.fetch;
   const answers = [
