@@ -97,10 +97,12 @@ function createScoredJudgeResponse(scoreSets, verdicts) {
   });
 }
 
-function mockJudgeResponses(responses, prompts) {
+function mockJudgeResponses(responses, prompts, requests = []) {
   let responseIndex = 0;
-  return async (_url, { body }) => {
-    prompts.push(JSON.parse(body).messages[0].content);
+  return async (url, { body }) => {
+    const request = JSON.parse(body);
+    prompts.push(request.messages[0].content);
+    requests.push({ url, body: request });
     const content = responses[responseIndex];
     responseIndex += 1;
 
@@ -109,7 +111,7 @@ function mockJudgeResponses(responses, prompts) {
       status: 200,
       json: async () => ({
         success: true,
-        result: { choices: [{ message: { content } }] },
+        result: { response: content },
       }),
     };
   };
@@ -539,6 +541,7 @@ test("failed semantic retry reports a safe field-specific diagnostic", async () 
 test("scoring prompt separates correctness, relevance, and completeness", async () => {
   const originalFetch = globalThis.fetch;
   const prompts = [];
+  const requests = [];
   const question =
     "Write a SQL query for overdue invoices and Python code to average CSV scores while skipping malformed rows.";
   const answers = [
@@ -555,7 +558,8 @@ test("scoring prompt separates correctness, relevance, and completeness", async 
   ];
   globalThis.fetch = mockJudgeResponses(
     [createJudgeResponse([], answers.length)],
-    prompts
+    prompts,
+    requests
   );
 
   try {
@@ -571,6 +575,64 @@ test("scoring prompt separates correctness, relevance, and completeness", async 
     assert.match(prompt, /if len\(numbers\) == 0/);
     assert.match(prompt, /Choose exactly one of/);
     assert.match(prompt, /partially_correct/);
+
+    const { url, body } = requests[0];
+    assert.match(url, /@cf\/meta\/llama-3\.3-70b-instruct-fp8-fast$/);
+    assert.equal(body.temperature, 0);
+    assert.equal(body.max_tokens, 4096);
+    assert.deepEqual(body.response_format, {
+      type: "json_schema",
+      json_schema: {
+        type: "object",
+        properties: {
+          evaluations: {
+            type: "array",
+            minItems: answers.length,
+            maxItems: answers.length,
+            items: {
+              type: "object",
+              properties: {
+                answerNumber: {
+                  type: "integer",
+                  minimum: 1,
+                  maximum: answers.length,
+                },
+                verdict: {
+                  type: "string",
+                  enum: ["correct", "partially_correct", "incorrect"],
+                },
+                scores: {
+                  type: "object",
+                  properties: {
+                    accuracy: { type: "number", minimum: 0, maximum: 10 },
+                    relevance: { type: "number", minimum: 0, maximum: 10 },
+                    completeness: { type: "number", minimum: 0, maximum: 10 },
+                    clarity: { type: "number", minimum: 0, maximum: 10 },
+                  },
+                  required: ["accuracy", "relevance", "completeness", "clarity"],
+                  additionalProperties: false,
+                },
+                explanations: {
+                  type: "object",
+                  properties: {
+                    accuracy: { type: "string", minLength: 1 },
+                    relevance: { type: "string", minLength: 1 },
+                    completeness: { type: "string", minLength: 1 },
+                    clarity: { type: "string", minLength: 1 },
+                  },
+                  required: ["accuracy", "relevance", "completeness", "clarity"],
+                  additionalProperties: false,
+                },
+              },
+              required: ["answerNumber", "verdict", "scores", "explanations"],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ["evaluations"],
+        additionalProperties: false,
+      },
+    });
   } finally {
     globalThis.fetch = originalFetch;
   }

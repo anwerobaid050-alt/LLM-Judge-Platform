@@ -1,6 +1,67 @@
-const MODEL = "@cf/zai-org/glm-4.7-flash";
+const MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const TEST_PROMPT = "Reply with a short greeting confirming you are ready.";
 const DEFAULT_TIMEOUT_MS = 120000;
+const MAX_OUTPUT_TOKENS = 4096;
+const CRITERIA = ["accuracy", "relevance", "completeness", "clarity"];
+
+function createEvaluationResponseFormat(answerCount) {
+  const scoreProperties = Object.fromEntries(
+    CRITERIA.map((criterion) => [
+      criterion,
+      { type: "number", minimum: 0, maximum: 10 }
+    ])
+  );
+  const explanationProperties = Object.fromEntries(
+    CRITERIA.map((criterion) => [
+      criterion,
+      { type: "string", minLength: 1 }
+    ])
+  );
+
+  return {
+    type: "json_schema",
+    json_schema: {
+      type: "object",
+      properties: {
+        evaluations: {
+          type: "array",
+          minItems: answerCount,
+          maxItems: answerCount,
+          items: {
+            type: "object",
+            properties: {
+              answerNumber: {
+                type: "integer",
+                minimum: 1,
+                maximum: answerCount
+              },
+              verdict: {
+                type: "string",
+                enum: ["correct", "partially_correct", "incorrect"]
+              },
+              scores: {
+                type: "object",
+                properties: scoreProperties,
+                required: CRITERIA,
+                additionalProperties: false
+              },
+              explanations: {
+                type: "object",
+                properties: explanationProperties,
+                required: CRITERIA,
+                additionalProperties: false
+              }
+            },
+            required: ["answerNumber", "verdict", "scores", "explanations"],
+            additionalProperties: false
+          }
+        }
+      },
+      required: ["evaluations"],
+      additionalProperties: false
+    }
+  };
+}
 
 function getRequestTimeoutMs() {
   const configuredTimeout = process.env.CLOUDFLARE_TIMEOUT_MS;
@@ -58,7 +119,12 @@ async function generateResponse(prompt, callContext = {}) {
           "Content-Type": "application/json"
         },
         body: JSON.stringify({
-          messages: [{ role: "user", content: prompt }]
+          messages: [{ role: "user", content: prompt }],
+          temperature: 0,
+          max_tokens: MAX_OUTPUT_TOKENS,
+          ...(callContext.answerCount
+            ? { response_format: createEvaluationResponseFormat(callContext.answerCount) }
+            : {})
         }),
         signal: controller.signal
       }
@@ -82,7 +148,7 @@ async function generateResponse(prompt, callContext = {}) {
       throw new Error("Cloudflare AI request failed.");
     }
 
-    const text = data.result?.choices?.[0]?.message?.content;
+    const text = data.result?.response;
     if (typeof text === "string") {
       responseChars = text.length;
     }
